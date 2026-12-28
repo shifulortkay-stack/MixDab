@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="uz"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MixDab</title>
+<script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.0/lame.min.js"></script>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:#141414;color:#eee;font:15px system-ui,sans-serif}
+body{display:flex;flex-direction:column}
+[hidden]{display:none!important}
+button,select{font:inherit;color:#eee;background:#2a2a2a;border:0;border-radius:8px;padding:10px}
+.cy{background:#00c9de;color:#000}
+header,.row{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px 10px}
+#home{margin:auto;width:88%}
+#home label{display:block;background:#252525;border-radius:12px;padding:18px;margin:10px 0}
+#st{flex:1;font-size:13px;text-align:center}
+#studio{flex:1;min-height:0;display:flex;flex-direction:column}
+.vw{position:relative}
+video{display:block;width:100%;height:29vh;background:#000}
+#cnt{position:absolute;inset:0;display:grid;place-items:center;font-size:80px;pointer-events:none}
+input[type=range]{flex:1;accent-color:#00c9de}
+textarea{margin:0 10px;background:#1f1f1f;color:#fff;border:0;border-radius:8px;font:19px system-ui;text-align:center;padding:8px;resize:none}
+progress{width:calc(100% - 20px);margin:8px 10px;accent-color:#00c9de}
+progress.over{accent-color:#ff4d5a}
+#list{flex:1;overflow:auto;padding:0 10px}
+#list button{display:block;width:100%;text-align:left;margin:4px 0;border:2px solid transparent}
+#list .ok{background:#0b4f57}
+#list .sel{border-color:#fff}
+#mic{width:76px;height:76px;border-radius:50%;font-size:30px}
+#mic.on{background:#ff4d5a}
+</style></head><body>
+<header><button id="back">←</button><span id="st">MixDab</span><button id="dir">📂</button><button id="save" class="cy">MP3 saqlash</button></header>
+<div id="home">
+<label>🎬 Video<br><input type="file" id="fv" accept="video/*"></label>
+<label>💬 SRT<br><input type="file" id="fs" accept=".srt"></label>
+<button class="cy" id="go">Studiyani ochish</button>
+</div>
+<div id="studio" hidden>
+<div class="vw"><video id="v" playsinline></video><div id="cnt"></div></div>
+<div class="row"><button id="play">▶</button><input type="range" id="seek" min="0" step="0.1" value="0"><small id="time"></small></div>
+<textarea id="txt" rows="2"></textarea>
+<progress id="bar" value="0" max="1"></progress>
+<div id="list"></div>
+<div class="row">
+<select id="fx"><option value="1">Oddiy</option><option value="1.22">Ayol</option><option value="0.84">Yo‘g‘on</option><option value="0.7">Maxluq</option><option value="echo">Aks-sado</option></select>
+<label><input type="checkbox" id="orig"> Asl ovoz</label>
+</div>
+<div class="row"><button id="hear">🔊</button><button id="prev">⏮</button><button id="mic" class="cy">🎙️</button><button id="next">⏭</button><button id="del">🗑</button></div>
+</div>
+<script>
+const $=id=>document.getElementById(id),v=$('v'),R=24000,ac=new AudioContext({sampleRate:R});
+let subs=[],takes={},fx={},texts={},cur=0,key='',db,rec=null,busy=false,mic,stopAt=null,last=-1,src;
+const open=indexedDB.open('ovoz',1);
+open.onupgradeneeded=()=>open.result.createObjectStore('t');
+open.onsuccess=()=>db=open.result;
+const say=t=>$('st').textContent=t,wait=ms=>new Promise(r=>setTimeout(r,ms));
+const sec=t=>{const [h,m,s]=t.trim().replace(',','.').split(':');return h*3600+m*60+ +s};
+const fmt=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+const get=k=>new Promise(r=>{const q=db.transaction('t').objectStore('t').get(k);q.onsuccess=()=>r(q.result||{})});
+function store(){const s=db.transaction('t','readwrite').objectStore('t');s.put(takes,key);s.put(fx,key+'|fx');s.put(texts,key+'|tx')}
+$('fv').onchange=e=>{if(e.target.files[0])v.src=URL.createObjectURL(e.target.files[0])};
+$('fs').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  subs=(await f.text()).replace(/\r|^\uFEFF/g,'').split(/\n\s*\n/).map(b=>{
+    const l=b.split('\n'),i=l.findIndex(x=>x.includes('-->'));
+    if(i<0)return null;
+    const [a,z]=l[i].split('-->');
+    return {a:sec(a),z:sec(z),text:l.slice(i+1).join(' ').replace(/<[^>]*>/g,'')};
+  }).filter(Boolean);
+  key=f.name;cur=0;takes=await get(key);fx=await get(key+'|fx');texts=await get(key+'|tx');
+};
+const text=i=>texts[i]??subs[i].text;
+function mark(){
+  [...$('list').children].forEach((b,i)=>{b.textContent=(i+1)+'. '+text(i);b.className=(takes[i]?'ok ':'')+(i===cur?'sel':'')});
+  say(Object.keys(takes).length+' / '+subs.length);
+}
+function show(i){cur=i;$('txt').value=text(i);$('fx').value=fx[i]||'1';$('bar').value=0;mark();$('list').children[i].scrollIntoView({block:'nearest'})}
+function select(i){
+  if(busy)return;
+  i=Math.max(0,Math.min(i,subs.length-1));
+  v.pause();stopAt=null;v.currentTime=subs[i].a;show(i);
+}
+$('go').onclick=()=>{
+  if(!v.src||!subs.length){say('Video va SRT tanlang');return}
+  $('home').hidden=true;$('studio').hidden=false;$('list').textContent='';
+  subs.forEach((s,i)=>{const b=document.createElement('button');b.onclick=()=>select(i);$('list').append(b)});
+  select(cur);
+};
+window.back=()=>{
+  if($('studio').hidden)return false;
+  if(!busy){v.pause();$('studio').hidden=true;$('home').hidden=false}
+  return true;
+};
+$('back').onclick=()=>window.back();
+
+function trim(x){
+  let p=0;for(const s of x)p=Math.max(p,Math.abs(s));
+  const t=Math.max(p*.06,.008);let a=0,z=x.length-1;
+  while(a<z&&Math.abs(x[a])<t)a++;
+  while(z>a&&Math.abs(x[z])<t)z--;
+  return x.slice(Math.max(0,a-700),z+1200);
+}
+function stretch(x,r){
+  const W=720,H=360,n=Math.floor(x.length/r),y=new Float32Array(n+W);
+  let prev=0;
+  for(let o=0;o<n;o+=H){
+    const t=Math.round(o*r);let best=t,top=-1e9;
+    if(o)for(let d=-180;d<=180;d+=4){
+      if(t+d<0)continue;
+      let c=0;for(let j=0;j<H;j+=4)c+=(x[t+d+j]||0)*(x[prev+H+j]||0);
+      if(c>top){top=c;best=t+d}
+    }
+    for(let j=0;j<W;j++)y[o+j]+=(x[best+j]||0)*(.5-.5*Math.cos(2*Math.PI*j/W));
+    prev=best;
+  }
+  return y.slice(0,n);
+}
+async function ready(i){
+  let x=trim((await ac.decodeAudioData(await takes[i].arrayBuffer())).getChannelData(0));
+  const e=fx[i]||'1',p=+e||1,slot=(subs[i].z-subs[i].a)*R;
+  if(p!==1){
+    const y=new Float32Array(Math.floor(x.length/p));
+    for(let k=0;k<y.length;k++){const q=k*p,j=Math.floor(q);y[k]=x[j]+((x[j+1]||0)-x[j])*(q-j)}
+    x=y;
+  }
+  const rate=x.length/slot;
+  if(Math.abs(rate-1)>.02)x=stretch(x,rate);
+  if(e==='echo')for(let k=2400;k<x.length;k++)x[k]+=x[k-2400]*.4;
+  let m=0;for(const s of x)m=Math.max(m,Math.abs(s));
+  if(m>.01)x=x.map(s=>s*.9/m);
+  return x;
+}
+async function play(i){
+  if(!takes[i])return;
+  const x=await ready(i),b=ac.createBuffer(1,x.length||1,R);
+  b.copyToChannel(x,0);ac.resume();
+  if(src)src.stop();
+  src=ac.createBufferSource();src.buffer=b;src.connect(ac.destination);src.start();
+}
+v.onloadedmetadata=()=>$('seek').max=v.duration;
+v.onplay=()=>$('play').textContent='⏸';
+v.onpause=()=>{$('play').textContent='▶';last=-1};
+v.ontimeupdate=()=>{
+  $('seek').value=v.currentTime;$('time').textContent=fmt(v.currentTime);
+  if(stopAt!==null&&v.currentTime>=stopAt){stopAt=null;v.pause()}
+  if(busy||v.paused||stopAt!==null)return;
+  const i=subs.findIndex(s=>v.currentTime>=s.a&&v.currentTime<s.z);
+  v.volume=takes[i]?.15:1;
+  if(i>=0&&i!==last){last=i;show(i);play(i)}
+};
+$('play').onclick=()=>{if(busy)return;stopAt=null;v.muted=false;v.paused?v.play():v.pause()};
+$('seek').oninput=()=>{
+  if(busy)return;
+  stopAt=null;last=-1;v.currentTime=+$('seek').value;
+  const i=subs.findIndex(s=>s.z>v.currentTime);if(i>=0)show(i);
+};
+$('mic').onclick=async()=>{
+  if(rec){rec.stop();return}
+  if(busy)return;busy=true;v.pause();
+  try{mic=mic||await navigator.mediaDevices.getUserMedia({audio:{noiseSuppression:true,echoCancellation:true,autoGainControl:true}})}
+  catch(e){say('Mikrofonga ruxsat bering');busy=false;return}
+  const i=cur,s=subs[i],parts=[];
+  v.currentTime=s.a;
+  for(const n of [3,2,1]){$('cnt').textContent=n;await wait(600)}
+  $('cnt').textContent='';
+  rec=new MediaRecorder(mic);
+  const t0=performance.now(),timer=setInterval(()=>{const p=(performance.now()-t0)/1000/(s.z-s.a);$('bar').value=p;$('bar').className=p>1?'over':''},80);
+  rec.ondataavailable=e=>parts.push(e.data);
+  rec.onstop=()=>{clearInterval(timer);takes[i]=new Blob(parts,{type:rec.mimeType});rec=null;busy=false;v.pause();$('mic').className='cy';store();select(i+1)};
+  rec.start();$('mic').className='on';
+  v.muted=!$('orig').checked;v.volume=.15;v.play();
+};
+$('prev').onclick=()=>select(cur-1);
+$('next').onclick=()=>select(cur+1);
+$('hear').onclick=()=>{if(!busy)play(cur)};
+$('del').onclick=()=>{if(busy)return;delete takes[cur];store();mark()};
+$('fx').onchange=()=>{fx[cur]=$('fx').value;store();play(cur)};
+$('txt').onchange=()=>{texts[cur]=$('txt').value;store();mark()};
+$('dir').onclick=()=>window.App&&App.pickFolder(false);
+window.save=async()=>{
+  const ids=Object.keys(takes).filter(i=>subs[i]);
+  if(!ids.length){say('Hali ovoz yo‘q');return}
+  if(!window.App){say('Saqlash faqat ilovada ishlaydi');return}
+  if(!App.hasFolder()){App.pickFolder(true);return}
+  const out=new Int16Array(Math.ceil((Math.max(v.duration||0,...subs.map(s=>s.z))+2)*R));
+  for(const [n,i] of ids.entries()){
+    say('Tayyorlanmoqda '+(n+1)+'/'+ids.length);
+    const x=await ready(i),o=Math.round(subs[i].a*R);
+    for(let k=0;k<x.length&&o+k<out.length;k++)out[o+k]=Math.max(-32767,Math.min(32767,out[o+k]+x[k]*32767));
+    await wait(0);
+  }
+  say('MP3 yozilmoqda...');
+  const enc=new lamejs.Mp3Encoder(1,R,96);
+  if(!App.start(key.replace(/\.srt$/i,'')+'.mp3')){App.pickFolder(true);return}
+  const send=d=>{if(d.length){let s='';for(const c of d)s+=String.fromCharCode(c&255);App.add(btoa(s))}};
+  for(let k=0;k<out.length;k+=11520){send(enc.encodeBuffer(out.subarray(k,k+11520)));if(k%460800===0)await wait(0)}
+  send(enc.flush());App.end();mark();
+};
+$('save').onclick=()=>window.save();
+</script></body></html>
