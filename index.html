@@ -1,201 +1,283 @@
 <!doctype html>
 <html lang="uz"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>MixDab</title>
 <script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.0/lame.min.js"></script>
 <style>
 :root{color-scheme:dark}
 *{box-sizing:border-box}
-html,body{height:100%;margin:0;background:#141414;color:#eee;font:15px system-ui,sans-serif}
-body{display:flex;flex-direction:column}
+html,body{height:100%;margin:0;background:#17181a;color:#eee;font:14px system-ui,sans-serif}
+body{display:flex;flex-direction:column;overflow:hidden}
 [hidden]{display:none!important}
-button,select{font:inherit;color:#eee;background:#2a2a2a;border:0;border-radius:8px;padding:10px}
+button{font:inherit;color:#eee;background:#2c2e31;border:0;border-radius:8px;padding:10px 12px}
 .cy{background:#00c9de;color:#000}
-header,.row{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px 10px}
+.row{display:flex;gap:5px;align-items:center;justify-content:space-between;padding:5px 8px}
 #home{margin:auto;width:88%}
-#home label{display:block;background:#252525;border-radius:12px;padding:18px;margin:10px 0}
-#st{flex:1;font-size:13px;text-align:center}
+#home label{display:block;background:#26282b;border-radius:12px;padding:18px;margin:10px 0}
 #studio{flex:1;min-height:0;display:flex;flex-direction:column}
-.vw{position:relative}
-video{display:block;width:100%;height:29vh;background:#000}
-#cnt{position:absolute;inset:0;display:grid;place-items:center;font-size:80px;pointer-events:none}
+video{width:100%;height:30vh;background:#000}
+#line{flex:1;overflow:auto;text-align:center;font-size:18px;padding:6px 10px}
+canvas{width:100%;height:196px;touch-action:none;background:#202225}
+#rec.on{background:#ff4d5a}
+#mix{position:fixed;left:0;right:0;bottom:0;max-height:65vh;overflow:auto;background:#26282b;border-radius:16px 16px 0 0;padding:8px}
 input[type=range]{flex:1;accent-color:#00c9de}
-textarea{margin:0 10px;background:#1f1f1f;color:#fff;border:0;border-radius:8px;font:19px system-ui;text-align:center;padding:8px;resize:none}
-progress{width:calc(100% - 20px);margin:8px 10px;accent-color:#00c9de}
-progress.over{accent-color:#ff4d5a}
-#list{flex:1;overflow:auto;padding:0 10px}
-#list button{display:block;width:100%;text-align:left;margin:4px 0;border:2px solid transparent}
-#list .ok{background:#0b4f57}
-#list .sel{border-color:#fff}
-#mic{width:76px;height:76px;border-radius:50%;font-size:30px}
-#mic.on{background:#ff4d5a}
+.row span{width:64px}
+.on{background:#e0a100}
 </style></head><body>
-<header><button id="back">←</button><span id="st">MixDab</span><button id="dir">📂</button><button id="save" class="cy">MP3 saqlash</button></header>
+<div class="row"><button id="back">←</button><b id="st">MixDab</b><span></span><button id="dir">📂</button><button id="save" class="cy">MP3</button></div>
 <div id="home">
 <label>🎬 Video<br><input type="file" id="fv" accept="video/*"></label>
 <label>💬 SRT<br><input type="file" id="fs" accept=".srt"></label>
-<button class="cy" id="go">Studiyani ochish</button>
+<button class="cy" id="go">Loyihani ochish</button>
 </div>
 <div id="studio" hidden>
-<div class="vw"><video id="v" playsinline></video><div id="cnt"></div></div>
-<div class="row"><button id="play">▶</button><input type="range" id="seek" min="0" step="0.1" value="0"><small id="time"></small></div>
-<textarea id="txt" rows="2"></textarea>
-<progress id="bar" value="0" max="1"></progress>
-<div id="list"></div>
-<div class="row">
-<select id="fx"><option value="1">Oddiy</option><option value="1.22">Ayol</option><option value="0.84">Yo‘g‘on</option><option value="0.7">Maxluq</option><option value="echo">Aks-sado</option></select>
-<label><input type="checkbox" id="orig"> Asl ovoz</label>
+<video id="v" playsinline></video>
+<div id="line"></div>
+<canvas id="cv"></canvas>
+<div class="row"><button id="prev">⏮</button><button id="play">▶</button><button id="rec">● Yozish</button><button id="next">⏭</button><small id="time"></small></div>
+<div class="row"><button id="cut">✂</button><button id="del">🗑</button><button id="fit">⇔SRT</button><button id="undo">↶</button><button id="zo">−</button><button id="zi">+</button><button id="mb">🎚</button></div>
 </div>
-<div class="row"><button id="hear">🔊</button><button id="prev">⏮</button><button id="mic" class="cy">🎙️</button><button id="next">⏭</button><button id="del">🗑</button></div>
-</div>
+<div id="mix" hidden></div>
 <script>
-const $=id=>document.getElementById(id),v=$('v'),R=24000,ac=new AudioContext({sampleRate:R});
-let subs=[],takes={},fx={},texts={},cur=0,key='',db,rec=null,busy=false,mic,stopAt=null,last=-1,src;
-const open=indexedDB.open('ovoz',1);
-open.onupgradeneeded=()=>open.result.createObjectStore('t');
-open.onsuccess=()=>db=open.result;
-const say=t=>$('st').textContent=t,wait=ms=>new Promise(r=>setTimeout(r,ms));
+const $=id=>document.getElementById(id),v=$('v'),cv=$('cv'),R=24000,ac=new AudioContext({sampleRate:R});
+const N=['Erkak','Ayol','Boshqa'];
+let subs=[],P,key='',video,srt,srcs={},cache={},nodes=[],hist=[],sel=null,track=0,pps=60,rec=null,busy=false,mic;
+const req=(n,s)=>new Promise(r=>{const o=indexedDB.open(n,1);o.onupgradeneeded=()=>o.result.createObjectStore(s);o.onsuccess=()=>r(o.result)});
+const db=req('mixdab','kv'),old=req('ovoz','t');
+const get=async(d,s,k)=>{const x=await d;return new Promise(r=>{const q=x.transaction(s).objectStore(s).get(k);q.onsuccess=()=>r(q.result)})};
+const put=async(k,val)=>(await db).transaction('kv','readwrite').objectStore('kv').put(val,k);
+const save=()=>put('p:'+key,P),say=t=>$('st').textContent=t,wait=ms=>new Promise(r=>setTimeout(r,ms));
 const sec=t=>{const [h,m,s]=t.trim().replace(',','.').split(':');return h*3600+m*60+ +s};
-const fmt=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
-const get=k=>new Promise(r=>{const q=db.transaction('t').objectStore('t').get(k);q.onsuccess=()=>r(q.result||{})});
-function store(){const s=db.transaction('t','readwrite').objectStore('t');s.put(takes,key);s.put(fx,key+'|fx');s.put(texts,key+'|tx')}
-$('fv').onchange=e=>{if(e.target.files[0])v.src=URL.createObjectURL(e.target.files[0])};
+const dur=c=>c.len/c.rate,uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const lineAt=t=>subs.find(s=>t>=s.a-.05&&t<s.z);
+function stretch(x,r){
+  if(Math.abs(r-1)<.02)return x;
+  const n=Math.floor(x.length/r),y=new Float32Array(n+720);let prev=0;
+  for(let o=0;o<n;o+=360){
+    const t=Math.round(o*r);let best=t,top=-1e9;
+    if(o)for(let d=-180;d<=180;d+=4){
+      if(t+d<0)continue;
+      let c=0;for(let j=0;j<360;j+=4)c+=(x[t+d+j]||0)*(x[prev+360+j]||0);
+      if(c>top){top=c;best=t+d}
+    }
+    for(let j=0;j<720;j++)y[o+j]+=(x[best+j]||0)*(.5-.5*Math.cos(Math.PI*j/360));
+    prev=best;
+  }
+  return y.slice(0,n);
+}
+function render(c){
+  const k=[c.s,c.off,c.len,c.rate].join();
+  return cache[k]||(cache[k]=stretch(srcs[c.s].slice(c.off*R|0,(c.off+c.len)*R|0),c.rate));
+}
+function gain(c){
+  const t=P.tr[c.tr],solo=P.tr.some(x=>x.s);
+  return t.m||(solo&&!t.s)?0:t.v*c.vol;
+}
+function fit(c){const l=lineAt(c.at+.1);if(l){c.at=l.a;c.rate=c.len/(l.z-l.a)}}
+async function addAudio(blob,at,tr,auto){
+  const x=(await ac.decodeAudioData(await blob.arrayBuffer())).getChannelData(0);
+  let p=0;for(const s of x)p=Math.max(p,Math.abs(s));
+  const th=Math.max(p*.06,.008);let a=0,z=x.length-1;
+  while(a<z&&Math.abs(x[a])<th)a++;
+  while(z>a&&Math.abs(x[z])<th)z--;
+  a=Math.max(0,a-700);
+  const y=x.slice(a,z+1200),g=p>.01?.9/p:1;
+  for(let i=0;i<y.length;i++)y[i]*=g;
+  const id=uid();srcs[id]=y;await put('s:'+id,y);
+  const c={id,s:id,tr,at:auto?at:at+a/R,off:0,len:y.length/R,rate:1,vol:1};
+  if(auto)fit(c);
+  P.clips.push(c);return c;
+}
+const snap=()=>{hist.push(JSON.stringify(P.clips));if(hist.length>50)hist.shift()};
+const changed=()=>{save();if(!v.paused)startAudio();draw()};
+
+$('fv').onchange=e=>{video=e.target.files[0];if(video)v.src=URL.createObjectURL(video)};
 $('fs').onchange=async e=>{
-  const f=e.target.files[0];if(!f)return;
-  subs=(await f.text()).replace(/\r|^\uFEFF/g,'').split(/\n\s*\n/).map(b=>{
+  srt=e.target.files[0];if(!srt)return;
+  subs=(await srt.text()).replace(/\r|^\uFEFF/g,'').split(/\n\s*\n/).map(b=>{
     const l=b.split('\n'),i=l.findIndex(x=>x.includes('-->'));
     if(i<0)return null;
     const [a,z]=l[i].split('-->');
     return {a:sec(a),z:sec(z),text:l.slice(i+1).join(' ').replace(/<[^>]*>/g,'')};
   }).filter(Boolean);
-  key=f.name;cur=0;takes=await get(key);fx=await get(key+'|fx');texts=await get(key+'|tx');
 };
-const text=i=>texts[i]??subs[i].text;
-function mark(){
-  [...$('list').children].forEach((b,i)=>{b.textContent=(i+1)+'. '+text(i);b.className=(takes[i]?'ok ':'')+(i===cur?'sel':'')});
-  say(Object.keys(takes).length+' / '+subs.length);
+$('go').onclick=async()=>{
+  if(!video){say('Video tanlang');return}
+  say('Ochilmoqda...');
+  key=(srt||video).name;sel=null;hist=[];
+  P=await get(db,'kv','p:'+key);
+  if(!P){
+    P={tr:N.map(()=>({v:1,m:0,s:0})),orig:.3,mixOrig:false,auto:true,clips:[]};
+    const takes=await get(old,'t',key)||{};
+    for(const i in takes)if(subs[i])await addAudio(takes[i],subs[i].a,0,true);
+    save();
+  }
+  for(const c of P.clips)srcs[c.s]=srcs[c.s]||await get(db,'kv','s:'+c.s);
+  P.clips=P.clips.filter(c=>srcs[c.s]);
+  $('home').hidden=true;$('studio').hidden=false;v.volume=P.orig;say('MixDab');draw();
+};
+
+function draw(){
+  if($('studio').hidden)return;
+  const d=devicePixelRatio,W=cv.clientWidth,g=cv.getContext('2d'),t=v.currentTime;
+  cv.width=W*d;cv.height=196*d;g.scale(d,d);g.font='11px system-ui';
+  const X=s=>W/2+(s-t)*pps;
+  for(let s=Math.max(0,Math.floor(t-W/pps/2));s<t+W/pps/2;s++){g.fillStyle='#888';g.fillText(pps>30||s%5==0?s+'s':'·',X(s),11)}
+  for(const s of subs){
+    const x=X(s.a),w=(s.z-s.a)*pps;if(x>W||x+w<0)continue;
+    g.fillStyle='#5b4b8a';g.fillRect(x,16,w-1,24);
+    g.save();g.beginPath();g.rect(x,16,w-3,24);g.clip();g.fillStyle='#fff';g.fillText(s.text,x+3,32);g.restore();
+  }
+  for(let i=0;i<3;i++){g.fillStyle=i===track?'#33363a':'#282a2d';g.fillRect(0,44+i*51,W,48)}
+  for(const c of P.clips){
+    const x=X(c.at),w=dur(c)*pps,y=44+c.tr*51;if(x>W||x+w<0)continue;
+    g.fillStyle=gain(c)?'#0b6570':'#444';g.fillRect(x,y,w,48);
+    const a=srcs[c.s];g.fillStyle='#8ef1ff';
+    for(let px=Math.max(0,-x);px<Math.min(w,W-x);px+=2){
+      const j=(c.off+px/pps*c.rate)*R|0;let m=0;
+      for(let k=0;k<R*c.rate/pps*2;k+=16)m=Math.max(m,Math.abs(a[j+k]||0));
+      g.fillRect(x+px,y+24-m*22*c.vol,1.5,m*44*c.vol+1);
+    }
+    if(c===sel){g.strokeStyle='#fff';g.lineWidth=2;g.strokeRect(x,y,w,48);g.fillStyle='#fff';g.fillRect(x,y+12,6,24);g.fillRect(x+w-6,y+12,6,24)}
+  }
+  g.fillStyle='#aaa';N.forEach((n,i)=>g.fillText(n,4,55+i*51));
+  g.fillStyle='#ff4d5a';g.fillRect(W/2,0,2,196);
+  const l=lineAt(t);$('line').textContent=l?l.text:'';
+  $('time').textContent=Math.floor(t/60)+':'+(t%60).toFixed(1).padStart(4,'0');
 }
-function show(i){cur=i;$('txt').value=text(i);$('fx').value=fx[i]||'1';$('bar').value=0;mark();$('list').children[i].scrollIntoView({block:'nearest'})}
-function select(i){
+let drag=null;
+cv.onpointerdown=e=>{
   if(busy)return;
-  i=Math.max(0,Math.min(i,subs.length-1));
-  v.pause();stopAt=null;v.currentTime=subs[i].a;show(i);
+  const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+  const t=v.currentTime+(x-r.width/2)/pps,i=Math.floor((y-44)/51),m=12/pps;
+  const c=[...P.clips].reverse().find(c=>c.tr===i&&t>c.at-m&&t<c.at+dur(c)+m);
+  if(i>=0&&i<3)track=i;
+  let mode='scroll';
+  if(c&&c===sel)mode=t<c.at+m?'left':t>c.at+dur(c)-m?'right':'move';
+  drag={x,mode,t:v.currentTime,c,o:c&&{...c},moved:false};
+  cv.setPointerCapture(e.pointerId);
+};
+cv.onpointermove=e=>{
+  if(!drag)return;
+  const dx=e.clientX-cv.getBoundingClientRect().left-drag.x,d=dx/pps,{mode,o}=drag;
+  if(!drag.moved){if(Math.abs(dx)<6)return;drag.moved=true;if(mode==='scroll')v.pause();else snap()}
+  if(mode==='scroll')v.currentTime=Math.max(0,drag.t-d);
+  else if(mode==='move'){sel.at=Math.max(0,o.at+d);sel.tr=Math.max(0,Math.min(2,Math.floor((e.clientY-cv.getBoundingClientRect().top-44)/51)))}
+  else if(mode==='left'){const k=Math.max(-o.off,Math.min(o.len-.1,d*o.rate));sel.off=o.off+k;sel.len=o.len-k;sel.at=o.at+k/o.rate}
+  else sel.len=Math.max(.1,Math.min(srcs[o.s].length/R-o.off,o.len+d*o.rate));
+  draw();
+};
+cv.onpointerup=()=>{
+  if(!drag)return;
+  if(!drag.moved){sel=drag.c||null;draw()}else if(drag.mode!=='scroll')changed();
+  drag=null;
+};
+
+function stopAudio(){nodes.forEach(n=>n.stop());nodes=[]}
+function startAudio(){
+  stopAudio();ac.resume();
+  const t=v.currentTime;
+  for(const c of P.clips){
+    if(!gain(c)||c.at+dur(c)<=t)continue;
+    const x=render(c);if(!x.length)continue;
+    const b=ac.createBuffer(1,x.length,R),n=ac.createBufferSource(),g=ac.createGain();
+    b.copyToChannel(x,0);n.buffer=b;g.gain.value=gain(c);n.connect(g).connect(ac.destination);
+    n.start(ac.currentTime+Math.max(0,c.at-t),Math.max(0,t-c.at));nodes.push(n);
+  }
 }
-$('go').onclick=()=>{
-  if(!v.src||!subs.length){say('Video va SRT tanlang');return}
-  $('home').hidden=true;$('studio').hidden=false;$('list').textContent='';
-  subs.forEach((s,i)=>{const b=document.createElement('button');b.onclick=()=>select(i);$('list').append(b)});
-  select(cur);
+const loop=()=>{draw();if(!v.paused)requestAnimationFrame(loop)};
+v.onplaying=()=>{startAudio();loop();$('play').textContent='⏸'};
+v.onpause=v.onwaiting=()=>{stopAudio();$('play').textContent='▶'};
+v.onseeked=v.onloadeddata=()=>draw();
+$('play').onclick=()=>{if(!busy)v.paused?v.play():v.pause()};
+const jump=d=>{
+  const t=v.currentTime,l=d>0?subs.find(s=>s.a>t+.1):[...subs].reverse().find(s=>s.a<t-.1);
+  if(l&&!busy){v.pause();v.currentTime=l.a}
+};
+$('prev').onclick=()=>jump(-1);$('next').onclick=()=>jump(1);
+$('rec').onclick=async()=>{
+  if(rec){rec.stop();return}
+  if(busy)return;busy=true;v.pause();
+  try{mic=mic||await navigator.mediaDevices.getUserMedia({audio:{noiseSuppression:true,echoCancellation:true}})}
+  catch(e){busy=false;say('Mikrofonga ruxsat bering');return}
+  const l=lineAt(v.currentTime),at=l?l.a:v.currentTime,tr=track,parts=[];
+  v.currentTime=at;
+  for(const n of [3,2,1]){say(n);await wait(600)}
+  say('● Yozilyapti');
+  rec=new MediaRecorder(mic);rec.ondataavailable=e=>parts.push(e.data);
+  rec.onstop=async()=>{
+    v.pause();$('rec').className='';rec=null;snap();
+    const auto=P.auto&&!!l;
+    if(auto)P.clips=P.clips.filter(c=>c.tr!==tr||c.at<l.a-.05||c.at>=l.z);
+    try{sel=await addAudio(new Blob(parts),at,tr,auto);say('MixDab')}catch(e){say('Yozilmadi, qayta urining')}
+    busy=false;changed();
+  };
+  rec.start();$('rec').className='on';v.play();
+};
+$('cut').onclick=()=>{
+  const c=sel,t=v.currentTime;
+  if(!c||t<=c.at||t>=c.at+dur(c)){say('Bo‘lakni tanlab, chiziqni ustiga keltiring');return}
+  snap();const k=(t-c.at)*c.rate;
+  P.clips.push({...c,id:uid(),at:t,off:c.off+k,len:c.len-k});c.len=k;changed();
+};
+$('del').onclick=()=>{if(!sel)return;snap();P.clips=P.clips.filter(c=>c!==sel);sel=null;changed()};
+$('fit').onclick=()=>{if(!sel)return;snap();fit(sel);changed()};
+$('undo').onclick=()=>{if(!hist.length||busy)return;P.clips=JSON.parse(hist.pop());sel=null;changed()};
+$('zo').onclick=()=>{pps=Math.max(15,pps/1.5);draw()};
+$('zi').onclick=()=>{pps=Math.min(300,pps*1.5);draw()};
+
+function slider(name,val,max,fn){
+  const d=document.createElement('div');d.className='row';
+  d.innerHTML='<span>'+name+'</span><input type="range" min="0" step="0.05" max="'+max+'">';
+  const i=d.lastChild;i.value=val;i.oninput=()=>fn(+i.value);i.onchange=changed;
+  $('mix').append(d);return d;
+}
+function toggle(parent,label,obj,k){
+  const b=document.createElement('button');b.textContent=label;b.className=obj[k]?'on':'';
+  b.onclick=()=>{obj[k]=!obj[k];b.className=obj[k]?'on':'';changed()};parent.append(b);
+}
+$('mb').onclick=()=>{
+  const m=$('mix');m.textContent='';m.hidden=false;
+  const x=document.createElement('button');x.textContent='✕ Yopish';x.onclick=()=>m.hidden=true;m.append(x);
+  slider('Asl ovoz',P.orig,1,a=>{P.orig=a;v.volume=a});
+  N.forEach((n,i)=>{const d=slider(n,P.tr[i].v,1.5,a=>P.tr[i].v=a);toggle(d,'M',P.tr[i],'m');toggle(d,'S',P.tr[i],'s')});
+  if(sel)slider('Bo‘lak',sel.vol,1.5,a=>sel.vol=a);
+  toggle(m,'SRTga avtomatik moslash',P,'auto');
+  toggle(m,'MP3ga asl ovozni qo‘shish',P,'mixOrig');
 };
 window.back=()=>{
+  if(!$('mix').hidden){$('mix').hidden=true;return true}
   if($('studio').hidden)return false;
   if(!busy){v.pause();$('studio').hidden=true;$('home').hidden=false}
   return true;
 };
 $('back').onclick=()=>window.back();
-
-function trim(x){
-  let p=0;for(const s of x)p=Math.max(p,Math.abs(s));
-  const t=Math.max(p*.06,.008);let a=0,z=x.length-1;
-  while(a<z&&Math.abs(x[a])<t)a++;
-  while(z>a&&Math.abs(x[z])<t)z--;
-  return x.slice(Math.max(0,a-700),z+1200);
-}
-function stretch(x,r){
-  const W=720,H=360,n=Math.floor(x.length/r),y=new Float32Array(n+W);
-  let prev=0;
-  for(let o=0;o<n;o+=H){
-    const t=Math.round(o*r);let best=t,top=-1e9;
-    if(o)for(let d=-180;d<=180;d+=4){
-      if(t+d<0)continue;
-      let c=0;for(let j=0;j<H;j+=4)c+=(x[t+d+j]||0)*(x[prev+H+j]||0);
-      if(c>top){top=c;best=t+d}
-    }
-    for(let j=0;j<W;j++)y[o+j]+=(x[best+j]||0)*(.5-.5*Math.cos(2*Math.PI*j/W));
-    prev=best;
-  }
-  return y.slice(0,n);
-}
-async function ready(i){
-  let x=trim((await ac.decodeAudioData(await takes[i].arrayBuffer())).getChannelData(0));
-  const e=fx[i]||'1',p=+e||1,slot=(subs[i].z-subs[i].a)*R;
-  if(p!==1){
-    const y=new Float32Array(Math.floor(x.length/p));
-    for(let k=0;k<y.length;k++){const q=k*p,j=Math.floor(q);y[k]=x[j]+((x[j+1]||0)-x[j])*(q-j)}
-    x=y;
-  }
-  const rate=x.length/slot;
-  if(Math.abs(rate-1)>.02)x=stretch(x,rate);
-  if(e==='echo')for(let k=2400;k<x.length;k++)x[k]+=x[k-2400]*.4;
-  let m=0;for(const s of x)m=Math.max(m,Math.abs(s));
-  if(m>.01)x=x.map(s=>s*.9/m);
-  return x;
-}
-async function play(i){
-  if(!takes[i])return;
-  const x=await ready(i),b=ac.createBuffer(1,x.length||1,R);
-  b.copyToChannel(x,0);ac.resume();
-  if(src)src.stop();
-  src=ac.createBufferSource();src.buffer=b;src.connect(ac.destination);src.start();
-}
-v.onloadedmetadata=()=>$('seek').max=v.duration;
-v.onplay=()=>$('play').textContent='⏸';
-v.onpause=()=>{$('play').textContent='▶';last=-1};
-v.ontimeupdate=()=>{
-  $('seek').value=v.currentTime;$('time').textContent=fmt(v.currentTime);
-  if(stopAt!==null&&v.currentTime>=stopAt){stopAt=null;v.pause()}
-  if(busy||v.paused||stopAt!==null)return;
-  const i=subs.findIndex(s=>v.currentTime>=s.a&&v.currentTime<s.z);
-  v.volume=takes[i]?.15:1;
-  if(i>=0&&i!==last){last=i;show(i);play(i)}
-};
-$('play').onclick=()=>{if(busy)return;stopAt=null;v.muted=false;v.paused?v.play():v.pause()};
-$('seek').oninput=()=>{
-  if(busy)return;
-  stopAt=null;last=-1;v.currentTime=+$('seek').value;
-  const i=subs.findIndex(s=>s.z>v.currentTime);if(i>=0)show(i);
-};
-$('mic').onclick=async()=>{
-  if(rec){rec.stop();return}
-  if(busy)return;busy=true;v.pause();
-  try{mic=mic||await navigator.mediaDevices.getUserMedia({audio:{noiseSuppression:true,echoCancellation:true,autoGainControl:true}})}
-  catch(e){say('Mikrofonga ruxsat bering');busy=false;return}
-  const i=cur,s=subs[i],parts=[];
-  v.currentTime=s.a;
-  for(const n of [3,2,1]){$('cnt').textContent=n;await wait(600)}
-  $('cnt').textContent='';
-  rec=new MediaRecorder(mic);
-  const t0=performance.now(),timer=setInterval(()=>{const p=(performance.now()-t0)/1000/(s.z-s.a);$('bar').value=p;$('bar').className=p>1?'over':''},80);
-  rec.ondataavailable=e=>parts.push(e.data);
-  rec.onstop=()=>{clearInterval(timer);takes[i]=new Blob(parts,{type:rec.mimeType});rec=null;busy=false;v.pause();$('mic').className='cy';store();select(i+1)};
-  rec.start();$('mic').className='on';
-  v.muted=!$('orig').checked;v.volume=.15;v.play();
-};
-$('prev').onclick=()=>select(cur-1);
-$('next').onclick=()=>select(cur+1);
-$('hear').onclick=()=>{if(!busy)play(cur)};
-$('del').onclick=()=>{if(busy)return;delete takes[cur];store();mark()};
-$('fx').onchange=()=>{fx[cur]=$('fx').value;store();play(cur)};
-$('txt').onchange=()=>{texts[cur]=$('txt').value;store();mark()};
 $('dir').onclick=()=>window.App&&App.pickFolder(false);
 window.save=async()=>{
-  const ids=Object.keys(takes).filter(i=>subs[i]);
-  if(!ids.length){say('Hali ovoz yo‘q');return}
-  if(!window.App){say('Saqlash faqat ilovada ishlaydi');return}
+  if(!P||busy)return;
+  if(!window.App){say('Faqat ilovada saqlanadi');return}
   if(!App.hasFolder()){App.pickFolder(true);return}
-  const out=new Int16Array(Math.ceil((Math.max(v.duration||0,...subs.map(s=>s.z))+2)*R));
-  for(const [n,i] of ids.entries()){
-    say('Tayyorlanmoqda '+(n+1)+'/'+ids.length);
-    const x=await ready(i),o=Math.round(subs[i].a*R);
-    for(let k=0;k<x.length&&o+k<out.length;k++)out[o+k]=Math.max(-32767,Math.min(32767,out[o+k]+x[k]*32767));
+  busy=true;v.pause();say('Tayyorlanmoqda...');await wait(50);
+  const end=Math.max(v.duration||0,...P.clips.map(c=>c.at+dur(c))),out=new Float32Array(Math.ceil(end*R));
+  let note='';
+  if(P.mixOrig)try{
+    const b=await ac.decodeAudioData(await video.arrayBuffer());
+    for(let ch=0;ch<b.numberOfChannels;ch++){const x=b.getChannelData(ch);for(let i=0;i<x.length&&i<out.length;i++)out[i]+=x[i]*P.orig/b.numberOfChannels}
+  }catch(e){note=' (asl ovoz qo‘shilmadi)'}
+  for(const c of P.clips){
+    const g=gain(c);if(!g)continue;
+    const x=render(c),o=Math.round(c.at*R);
+    for(let i=0;i<x.length&&o+i<out.length;i++)out[o+i]+=x[i]*g;
     await wait(0);
   }
-  say('MP3 yozilmoqda...');
+  if(!App.start(key.replace(/\.\w+$/,'')+'.mp3')){busy=false;App.pickFolder(true);return}
   const enc=new lamejs.Mp3Encoder(1,R,96);
-  if(!App.start(key.replace(/\.srt$/i,'')+'.mp3')){App.pickFolder(true);return}
   const send=d=>{if(d.length){let s='';for(const c of d)s+=String.fromCharCode(c&255);App.add(btoa(s))}};
-  for(let k=0;k<out.length;k+=11520){send(enc.encodeBuffer(out.subarray(k,k+11520)));if(k%460800===0)await wait(0)}
-  send(enc.flush());App.end();mark();
+  for(let k=0,n=0;k<out.length;k+=11520,n++){
+    send(enc.encodeBuffer(Int16Array.from(out.subarray(k,k+11520),s=>Math.max(-1,Math.min(1,s))*32767)));
+    if(n%40===0){say('MP3 '+Math.round(k/out.length*100)+'%');await wait(0)}
+  }
+  send(enc.flush());App.end();busy=false;say('MixDab'+note);
 };
 $('save').onclick=()=>window.save();
 </script></body></html>
