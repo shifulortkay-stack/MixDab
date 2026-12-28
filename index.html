@@ -77,6 +77,7 @@ function fit(c){const l=lineAt(c.at+.1);if(l){c.at=l.a;c.rate=c.len/(l.z-l.a)}}
 async function addAudio(blob,at,tr,auto){
   const x=(await ac.decodeAudioData(await blob.arrayBuffer())).getChannelData(0);
   let p=0;for(const s of x)p=Math.max(p,Math.abs(s));
+  if(p<.02)return null;
   const th=Math.max(p*.06,.008);let a=0,z=x.length-1;
   while(a<z&&Math.abs(x[a])<th)a++;
   while(z>a&&Math.abs(x[z])<th)z--;
@@ -117,10 +118,17 @@ $('go').onclick=async()=>{
   $('home').hidden=true;$('studio').hidden=false;v.volume=P.orig;say('MixDab');draw();
 };
 
+const pk={};
+function peaks(id){
+  if(pk[id])return pk[id];
+  const x=srcs[id],p=new Float32Array(Math.ceil(x.length/120));
+  for(let i=0;i<x.length;i++){const a=Math.abs(x[i]),j=i/120|0;if(a>p[j])p[j]=a}
+  return pk[id]=p;
+}
 function draw(){
   if($('studio').hidden)return;
   const d=devicePixelRatio,W=cv.clientWidth,g=cv.getContext('2d'),t=v.currentTime;
-  cv.width=W*d;cv.height=196*d;g.scale(d,d);g.font='11px system-ui';
+  if(cv.width!==Math.round(W*d)){cv.width=Math.round(W*d);cv.height=196*d}g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,W,196);g.font='11px system-ui';
   const X=s=>W/2+(s-t)*pps;
   for(let s=Math.max(0,Math.floor(t-W/pps/2));s<t+W/pps/2;s++){g.fillStyle='#888';g.fillText(pps>30||s%5==0?s+'s':'·',X(s),11)}
   for(const s of subs){
@@ -132,10 +140,10 @@ function draw(){
   for(const c of P.clips){
     const x=X(c.at),w=dur(c)*pps,y=44+c.tr*51;if(x>W||x+w<0)continue;
     g.fillStyle=gain(c)?'#0b6570':'#444';g.fillRect(x,y,w,48);
-    const a=srcs[c.s];g.fillStyle='#8ef1ff';
+    const a=peaks(c.s),n=Math.max(1,Math.ceil(R*c.rate/pps*2/120));g.fillStyle='#8ef1ff';
     for(let px=Math.max(0,-x);px<Math.min(w,W-x);px+=2){
-      const j=(c.off+px/pps*c.rate)*R|0;let m=0;
-      for(let k=0;k<R*c.rate/pps*2;k+=16)m=Math.max(m,Math.abs(a[j+k]||0));
+      const j=(c.off+px/pps*c.rate)*R/120|0;let m=0;
+      for(let k=0;k<n;k++)if(a[j+k]>m)m=a[j+k];
       g.fillRect(x+px,y+24-m*22*c.vol,1.5,m*44*c.vol+1);
     }
     if(c===sel){g.strokeStyle='#fff';g.lineWidth=2;g.strokeRect(x,y,w,48);g.fillStyle='#fff';g.fillRect(x,y+12,6,24);g.fillRect(x+w-6,y+12,6,24)}
@@ -208,8 +216,14 @@ $('rec').onclick=async()=>{
   rec.onstop=async()=>{
     v.pause();$('rec').className='';rec=null;snap();
     const auto=P.auto&&!!l;
-    if(auto)P.clips=P.clips.filter(c=>c.tr!==tr||c.at<l.a-.05||c.at>=l.z);
-    try{sel=await addAudio(new Blob(parts),at,tr,auto);say('MixDab')}catch(e){say('Yozilmadi, qayta urining')}
+    try{
+      const n=await addAudio(new Blob(parts),at,tr,auto);
+      if(!n)say('Ovoz eshitilmadi');
+      else{
+        if(auto)P.clips=P.clips.filter(c=>c===n||c.tr!==tr||c.at<l.a-.05||c.at>=l.z);
+        render(n);sel=n;say('MixDab');
+      }
+    }catch(e){say('Yozilmadi, qayta urining')}
     busy=false;changed();
   };
   rec.start();$('rec').className='on';v.play();
@@ -258,7 +272,7 @@ window.save=async()=>{
   if(!window.App){say('Faqat ilovada saqlanadi');return}
   if(!App.hasFolder()){App.pickFolder(true);return}
   busy=true;v.pause();say('Tayyorlanmoqda...');await wait(50);
-  const end=Math.max(v.duration||0,...P.clips.map(c=>c.at+dur(c))),out=new Float32Array(Math.ceil(end*R));
+  const end=Math.max(P.mixOrig?v.duration||0:0,...P.clips.map(c=>c.at+dur(c)))+1,out=new Float32Array(Math.ceil(end*R));
   let note='';
   if(P.mixOrig)try{
     const b=await ac.decodeAudioData(await video.arrayBuffer());
@@ -271,10 +285,12 @@ window.save=async()=>{
     await wait(0);
   }
   if(!App.start(key.replace(/\.\w+$/,'')+'.mp3')){busy=false;App.pickFolder(true);return}
-  const enc=new lamejs.Mp3Encoder(1,R,96);
+  const enc=new lamejs.Mp3Encoder(1,R,64);
   const send=d=>{if(d.length){let s='';for(const c of d)s+=String.fromCharCode(c&255);App.add(btoa(s))}};
   for(let k=0,n=0;k<out.length;k+=11520,n++){
-    send(enc.encodeBuffer(Int16Array.from(out.subarray(k,k+11520),s=>Math.max(-1,Math.min(1,s))*32767)));
+    const q=new Int16Array(Math.min(11520,out.length-k));
+    for(let i=0;i<q.length;i++){const a=out[k+i];q[i]=(a>1?1:a<-1?-1:a)*32767}
+    send(enc.encodeBuffer(q));
     if(n%40===0){say('MP3 '+Math.round(k/out.length*100)+'%');await wait(0)}
   }
   send(enc.flush());App.end();busy=false;say('MixDab'+note);
